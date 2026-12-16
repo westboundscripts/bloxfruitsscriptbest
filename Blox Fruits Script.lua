@@ -1,5 +1,7 @@
 -- ============================================================
--- CHOCO HUB | Blox Fruits — OBSIDIAN VERSION (FULL + ANTI-KICK)
+-- CHOCO HUB | Blox Fruits — OBSIDIAN VERSION (FULL + FIX)
+-- + Aimbot em NPCs/Inimigos + Wallbang + Anti-Kick + Speed Hook
+-- + SEM health boost (vida normal)
 -- ============================================================
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -155,13 +157,16 @@ local State = {
     WallbangCache = {},
     WallbangCacheTime = 0,
     ChatTypingSound = nil,
+    SpeedHookInstalled = false,
+    SpeedOldNewIndex = nil,
 }
 
--- Forward declarations (IMPORTANTE: evita bug de referência antecipada)
+-- Forward declarations
 local safeTeleport, stopTeleport, startDesync, stopDesync, destroyDesyncGhost
 local installNamecallHook, installFloorMaterialSpoof
 local installAnti267Hooks, toggleBestAntiKick, setBestBestAntiKick, setBestBestBestAntiKick
 local setAntiInput, installAntiInputHooks
+local installSpeedHook
 
 -- ============================================================
 -- HELPERS
@@ -269,6 +274,52 @@ task.spawn(function()
 end)
 
 -- ============================================================
+-- SPEED HOOK (__newindex) — burla o reset do WalkSpeed do jogo
+-- ============================================================
+installSpeedHook = function()
+    if State.SpeedHookInstalled then return end
+    State.SpeedHookInstalled = true
+    pcall(function()
+        local mt = getrawmetatable(game)
+        if not mt then return end
+        setreadonly(mt, false)
+        State.SpeedOldNewIndex = mt.__newindex
+        mt.__newindex = newcclosure(function(self, key, value)
+            if State.ScriptClosed then return State.SpeedOldNewIndex(self, key, value) end
+            -- Bloqueia reset do WalkSpeed pelo jogo quando SpeedHack está ON
+            if key == "WalkSpeed"
+                and self:IsA("Humanoid")
+                and self.Parent == LocalPlayer.Character
+                and Config.SpeedEnabled
+                and not Config.DesyncEnabled
+                and not checkcaller()
+            then
+                if typeof(value) == "number" and value < Config.SpeedValue then
+                    return -- bloqueia escrita do jogo (mantém nosso valor)
+                end
+            end
+            return State.SpeedOldNewIndex(self, key, value)
+        end)
+        setreadonly(mt, true)
+    end)
+end
+
+-- BindToRenderStep com prioridade máxima (roda DEPOIS de tudo do jogo)
+pcall(function()
+    RunService:BindToRenderStep("ChocoSpeedHack", Enum.RenderPriority.Last.Value + 1, function()
+        if State.ScriptClosed then return end
+        if not Config.SpeedEnabled then return end
+        if Config.DesyncEnabled then return end
+        local char = LocalPlayer.Character
+        if not char then return end
+        local hum = char:FindFirstChildOfClass("Humanoid")
+        if hum and hum.WalkSpeed ~= Config.SpeedValue then
+            hum.WalkSpeed = Config.SpeedValue
+        end
+    end)
+end)
+
+-- ============================================================
 -- NOCLIP
 -- ============================================================
 local function collectCharacterParts(char)
@@ -301,7 +352,7 @@ local function applyNoclipToCharacter(enabled)
 end
 
 -- ============================================================
--- TIME / FACÇÃO (Pirate vs Marine)
+-- TIME / FACÇÃO
 -- ============================================================
 local function getTeamType(plr)
     if not plr then return "Neutral" end
@@ -328,7 +379,7 @@ local function getTeamColor(teamType)
 end
 
 -- ============================================================
--- FRUTAS / INIMIGOS / BAÚS
+-- FRUTAS / BAÚS
 -- ============================================================
 local function isFruitTool(obj)
     return obj and obj:IsA("Tool") and obj:FindFirstChild("Handle") and string.find(obj.Name, "Fruit")
@@ -416,7 +467,7 @@ Players.PlayerRemoving:Connect(function(plr)
 end)
 
 -- ============================================================
--- HARD PROTECTION (anti-morte / anti-dano)
+-- HARD PROTECTION (anti-dano, sem health boost)
 -- ============================================================
 local HardProtect = {
     Enabled = false, HooksInstalled = false,
@@ -440,7 +491,7 @@ local function hookDeathAndHealth(hum)
         if Config.AntiFallAll or Config.FlyEnabled or State.Teleporting or Config.DesyncEnabled then
             pcall(function()
                 if hum and hum.Parent then
-                    hum.MaxHealth = 1e9; hum.Health = hum.MaxHealth
+                    hum.Health = hum.MaxHealth
                     hum:ChangeState(Enum.HumanoidStateType.Running)
                     ensureCameraOnHumanoid(hum)
                 end
@@ -453,7 +504,6 @@ local function hookDeathAndHealth(hum)
         if State.ManualReset then return end
         if (Config.AntiFallAll or Config.FlyEnabled or State.Teleporting or Config.DesyncEnabled) and health < hum.MaxHealth then
             pcall(function()
-                if hum.MaxHealth < 1e9 then hum.MaxHealth = 1e9 end
                 hum.Health = hum.MaxHealth
             end)
         end
@@ -725,7 +775,7 @@ local function setWallbang(state)
 end
 
 -- ============================================================
--- ANTI-KICK #1: Anti-267 (Kick/Disconnect/FireServer patterns + NetworkClient)
+-- ANTI-KICK #1: Anti-267
 -- ============================================================
 installAnti267Hooks = function()
     if State.Anti267Hooked then return end
@@ -740,10 +790,8 @@ installAnti267Hooks = function()
             if State.ScriptClosed then return oldNamecall(self, ...) end
             local method = getnamecallmethod()
             if not checkcaller() then
-                -- Bloqueia Kick e Disconnect
                 if method == "Kick" then return nil end
                 if method == "Disconnect" then return nil end
-                -- Bloqueia FireServer/InvokeServer com padrões de kick/anticheat
                 if method == "FireServer" or method == "InvokeServer" then
                     local name = tostring(self):lower()
                     local patterns = {
@@ -769,7 +817,7 @@ installAnti267Hooks = function()
 end
 
 -- ============================================================
--- ANTI-KICK #2: BestAntiKick (game.Shutdown + Players.ClearAllChildren)
+-- ANTI-KICK #2: BestAntiKick
 -- ============================================================
 local Hooks = {}
 
@@ -915,7 +963,7 @@ RunService.Heartbeat:Connect(function(dt)
 end)
 
 -- ============================================================
--- ANTI FALL
+-- ANTI FALL (SEM health boost — só bloqueia estados)
 -- ============================================================
 local function enforceFallProtection()
     if State.ScriptClosed then return end
@@ -924,10 +972,6 @@ local function enforceFallProtection()
     local char = LocalPlayer.Character; if not char then return end
     local hum = char:FindFirstChildOfClass("Humanoid"); if not hum then return end
     if not HardProtect.HooksInstalled then installHardProtection() end
-    pcall(function()
-        if hum.MaxHealth < 1e9 then hum.MaxHealth = 1e9 end
-        if hum.Health < hum.MaxHealth then hum.Health = hum.MaxHealth end
-    end)
     pcall(function()
         hum.BreakJointsOnDeath = false; hum.RequiresNeck = false
         hum:SetStateEnabled(Enum.HumanoidStateType.FallingDown, false)
@@ -956,7 +1000,7 @@ local function enforceFallProtection()
 end
 
 -- ============================================================
--- FLY
+-- FLY (SEM health boost)
 -- ============================================================
 local FlyKeys = {W=false, A=false, S=false, D=false, E=false, Shift=false, Space=false}
 
@@ -986,10 +1030,6 @@ local function enforceFlyProtection()
     if not HardProtect.Enabled or not HardProtect.HooksInstalled then setHardProtection(true) end
     installFloorMaterialSpoof()
     pcall(function() Workspace.FallenPartsDestroyHeight = -math.huge end)
-    pcall(function()
-        if hum.MaxHealth < 1e9 then hum.MaxHealth = 1e9 end
-        if hum.Health < hum.MaxHealth then hum.Health = hum.MaxHealth end
-    end)
     pcall(function() hum.BreakJointsOnDeath = false; hum.RequiresNeck = false end)
     pcall(function()
         hum:SetStateEnabled(Enum.HumanoidStateType.Dead, false)
@@ -1092,8 +1132,6 @@ local function startFly()
             end
             bg.CFrame = CFrame.new(root.Position, root.Position + cam.CFrame.LookVector)
         end
-        if hum.MaxHealth < 1e9 then hum.MaxHealth = 1e9 end
-        if hum.Health < hum.MaxHealth then hum.Health = hum.MaxHealth end
         if hum:GetState() ~= Enum.HumanoidStateType.Running then
             pcall(function() hum:ChangeState(Enum.HumanoidStateType.Running) end)
         end
@@ -1122,7 +1160,7 @@ UserInputService.InputEnded:Connect(function(input)
 end)
 
 -- ============================================================
--- DESYNC
+-- DESYNC (SEM health boost)
 -- ============================================================
 destroyDesyncGhost = function()
     if State.DesyncGhost then pcall(function() State.DesyncGhost:Destroy() end); State.DesyncGhost = nil end
@@ -1176,8 +1214,6 @@ local function enforceDesyncProtection(char, root, hum)
     ensureCameraOnHumanoid(hum)
     setHardProtection(true)
     pcall(function()
-        if hum.MaxHealth < 1e9 then hum.MaxHealth = 1e9 end
-        if hum.Health < hum.MaxHealth then hum.Health = hum.MaxHealth end
         hum.BreakJointsOnDeath = false; hum.RequiresNeck = false
         hum:SetStateEnabled(Enum.HumanoidStateType.Dead, false)
         hum:SetStateEnabled(Enum.HumanoidStateType.FallingDown, false)
@@ -1223,7 +1259,7 @@ startDesync = function()
     Config.DesyncEnabled = true
     State.DesyncServerCFrame = root.CFrame
     State.DesyncVelY = 0; State.DesyncGrounded = false
-    State.DesyncOriginalMaxHealth = (hum.MaxHealth < 1e8) and hum.MaxHealth or 100
+    State.DesyncOriginalMaxHealth = hum.MaxHealth
     State.DesyncHipOffset = nil
     computeDesyncHipOffset(char, root, hum)
     installNamecallHook(); setHardProtection(true); ensureCameraOnHumanoid(hum)
@@ -1318,17 +1354,13 @@ stopDesync = function()
     end
     if hum then
         ensureCameraOnHumanoid(hum)
-        local origMax = State.DesyncOriginalMaxHealth or 100
-        if origMax >= 1e8 or origMax <= 0 then origMax = 100 end
-        task.delay(2.5, function()
+        task.delay(1.5, function()
             if State.ScriptClosed then return end
             if not Config.DesyncEnabled and not Config.FlyEnabled and not Config.AntiFallAll then
                 local c = LocalPlayer.Character
                 local h = c and c:FindFirstChildOfClass("Humanoid")
                 if h and h.Parent then
                     pcall(function()
-                        h.MaxHealth = origMax
-                        if h.Health > origMax then h.Health = origMax end
                         h.BreakJointsOnDeath = true; h.RequiresNeck = true
                         h:SetStateEnabled(Enum.HumanoidStateType.Dead, true)
                         h:SetStateEnabled(Enum.HumanoidStateType.FallingDown, true)
@@ -1347,7 +1379,7 @@ stopDesync = function()
 end
 
 -- ============================================================
--- TELEPORTE SEGURO
+-- TELEPORTE SEGURO (SEM health boost)
 -- ============================================================
 local Teleport = {Active = false, Connection = nil}
 stopTeleport = function()
@@ -1381,7 +1413,7 @@ safeTeleport = function(targetCFrame, speed, trackFn)
         hum:SetStateEnabled(Enum.HumanoidStateType.Ragdoll, false)
     end)
     local elapsed = 0; local duration = math.max(totalDist / effectiveSpeed, 0.1)
-    local lastHealthRestore = 0; local lastGoalUpdate = 0
+    local lastGoalUpdate = 0
     Teleport.Connection = RunService.Heartbeat:Connect(function(dt)
         if State.ScriptClosed then return end
         pcall(function()
@@ -1418,13 +1450,6 @@ safeTeleport = function(targetCFrame, speed, trackFn)
                     hum:ChangeState(Enum.HumanoidStateType.Running)
                 end
             end)
-            if elapsed - lastHealthRestore > 0.1 then
-                lastHealthRestore = elapsed
-                pcall(function()
-                    if hum.MaxHealth < 1e9 then hum.MaxHealth = 1e9 end
-                    if hum.Health < hum.MaxHealth then hum.Health = hum.MaxHealth end
-                end)
-            end
         end)
     end)
     task.delay(60, function() if Teleport.Active then stopTeleport(); if not wasAntiFall then Config.AntiFallAll = false end end end)
@@ -1432,7 +1457,7 @@ safeTeleport = function(targetCFrame, speed, trackFn)
 end
 
 -- ============================================================
--- CHARACTER ADDED
+-- CHARACTER ADDED (SEM health boost)
 -- ============================================================
 LocalPlayer.CharacterAdded:Connect(function(newChar)
     if State.ScriptClosed then return end
@@ -1459,7 +1484,6 @@ LocalPlayer.CharacterAdded:Connect(function(newChar)
     if Config.AntiFallAll then
         if hum then
             pcall(function()
-                hum.MaxHealth = 1e9; hum.Health = 1e9
                 hum.BreakJointsOnDeath = false; hum.RequiresNeck = false
                 hum:SetStateEnabled(Enum.HumanoidStateType.FallingDown, false)
                 hum:SetStateEnabled(Enum.HumanoidStateType.Ragdoll, false)
@@ -1698,6 +1722,26 @@ local function teleportToNearestFruit()
 end
 
 -- ============================================================
+-- RESET PERSONAGEM (força respawn pra limpar vida boosted antiga)
+-- ============================================================
+local function resetCharacter()
+    State.ManualReset = true
+    local char = LocalPlayer.Character
+    if char then
+        local hum = char:FindFirstChildOfClass("Humanoid")
+        if hum then
+            pcall(function()
+                hum.Health = 0
+            end)
+        else
+            pcall(function() char:BreakJoints() end)
+        end
+    end
+    task.delay(1.5, function() State.ManualReset = false end)
+    Library:Notify("Personagem resetado! Vida normal restaurada.", 4)
+end
+
+-- ============================================================
 -- WALK FLING
 -- ============================================================
 local function startWalkFling()
@@ -1831,16 +1875,22 @@ RunService.Heartbeat:Connect(function()
         local char = LocalPlayer.Character; if not char then return end
         local hum = char:FindFirstChildOfClass("Humanoid")
         local root = getRoot(char)
-        if hum and Config.SpeedEnabled and not Config.DesyncEnabled then hum.WalkSpeed = Config.SpeedValue end
-        if hum and Config.JumpEnabled and not Config.DesyncEnabled then hum.UseJumpPower = true; hum.JumpPower = Config.JumpValue end
+        -- Speed Hack (com hook + BindToRenderStep como backup)
+        if hum and Config.SpeedEnabled and not Config.DesyncEnabled then
+            if hum.WalkSpeed ~= Config.SpeedValue then
+                hum.WalkSpeed = Config.SpeedValue
+            end
+        end
+        if hum and Config.JumpEnabled and not Config.DesyncEnabled then
+            hum.UseJumpPower = true
+            hum.JumpPower = Config.JumpValue
+        end
         local wantNoclip = (Config.Noclip or State.WalkFlinging) and hum and not hum.SeatPart and hum:GetState() ~= Enum.HumanoidStateType.Seated
         if wantNoclip ~= State.NoclipApplied then State.NoclipApplied = wantNoclip; applyNoclipToCharacter(wantNoclip) end
         enforceFallProtection()
         if Config.FlyEnabled then
             enforceFlyProtection()
             if hum then
-                if hum.MaxHealth < 1e9 then hum.MaxHealth = 1e9 end
-                if hum.Health < hum.MaxHealth then hum.Health = hum.MaxHealth end
                 if hum:GetState() == Enum.HumanoidStateType.Dead then
                     pcall(function() hum:ChangeState(Enum.HumanoidStateType.Running) end)
                 end
@@ -1910,8 +1960,8 @@ ESPRight:AddButton({Text = "Limpar ESP", Func = function() clearAllESP(); Librar
 -- ============================================================
 local PlayerLeft  = Tabs.Player:AddLeftGroupbox("Movimento")
 local PlayerRight = Tabs.Player:AddRightGroupbox("Utilidades")
-PlayerLeft:AddToggle("SpeedHack", {Text = "Speed Hack", Default = false, Callback = function(v) Config.SpeedEnabled = v end})
-PlayerLeft:AddSlider("SpeedValue", {Text = "Velocidade", Default = 60, Min = 16, Max = 60, Rounding = 0, Callback = function(v) Config.SpeedValue = v end})
+PlayerLeft:AddToggle("SpeedHack", {Text = "Speed Hack", Default = false, Callback = function(v) Config.SpeedEnabled = v; if v then installSpeedHook() end end})
+PlayerLeft:AddSlider("SpeedValue", {Text = "Velocidade", Default = 60, Min = 16, Max = 100, Rounding = 0, Callback = function(v) Config.SpeedValue = v end})
 PlayerLeft:AddToggle("JumpPower", {Text = "Jump Power", Default = false, Callback = function(v) Config.JumpEnabled = v end})
 PlayerLeft:AddSlider("JumpValue", {Text = "Altura do Pulo", Default = 120, Min = 50, Max = 500, Rounding = 0, Callback = function(v) Config.JumpValue = v end})
 PlayerLeft:AddToggle("Fly", {
@@ -1935,9 +1985,7 @@ PlayerLeft:AddToggle("Fly", {
                 if hum then
                     ensureCameraOnHumanoid(hum)
                     if not Config.DesyncEnabled and not Config.AntiFallAll then
-                        local origMax = (hum.MaxHealth < 1e8) and hum.MaxHealth or 100
                         pcall(function()
-                            hum.MaxHealth = origMax; hum.Health = origMax
                             hum.BreakJointsOnDeath = true; hum.RequiresNeck = true
                             hum:SetStateEnabled(Enum.HumanoidStateType.Dead, true)
                             hum:SetStateEnabled(Enum.HumanoidStateType.FallingDown, true)
@@ -1965,7 +2013,6 @@ PlayerLeft:AddToggle("AntiFall", {
             if char then
                 local hum = char:FindFirstChildOfClass("Humanoid")
                 if hum then
-                    hum.MaxHealth = 1e9; hum.Health = 1e9
                     hum.BreakJointsOnDeath = false; hum.RequiresNeck = false
                     hum:SetStateEnabled(Enum.HumanoidStateType.FallingDown, false)
                     hum:SetStateEnabled(Enum.HumanoidStateType.Ragdoll, false)
@@ -1974,11 +2021,30 @@ PlayerLeft:AddToggle("AntiFall", {
                 end
             end
             Library:Notify("Anti Fall ativado!", 3)
+        else
+            -- Ao desligar, se não tem fly/desync, restaura estado normal
+            if not Config.FlyEnabled and not Config.DesyncEnabled then
+                local char = LocalPlayer.Character
+                if char then
+                    local hum = char:FindFirstChildOfClass("Humanoid")
+                    if hum then
+                        pcall(function()
+                            hum.BreakJointsOnDeath = true; hum.RequiresNeck = true
+                            hum:SetStateEnabled(Enum.HumanoidStateType.FallingDown, true)
+                            hum:SetStateEnabled(Enum.HumanoidStateType.Ragdoll, true)
+                            hum:SetStateEnabled(Enum.HumanoidStateType.Dead, true)
+                            hum:SetStateEnabled(Enum.HumanoidStateType.PlatformStanding, true)
+                        end)
+                        HardProtect.Enabled = false
+                    end
+                end
+            end
         end
     end,
 })
 PlayerRight:AddButton({Text = "TP para Fruta Mais Proxima", Func = function() teleportToNearestFruit() end})
 PlayerRight:AddButton({Text = "Parar TP", Func = function() stopTeleport(); Library:Notify("TP parado.", 2) end})
+PlayerRight:AddButton({Text = "Resetar Personagem (corrige vida)", Func = function() resetCharacter() end})
 
 -- ============================================================
 -- TAB CLIENT
@@ -2001,22 +2067,20 @@ ClientRight:AddToggle("JoinLeaveNotify", {Text = "Notificar Entrada/Saida", Defa
 local CmdLeft = Tabs.Commands:AddLeftGroupbox("Utilidades")
 CmdLeft:AddButton({Text = "TP para Fruta Mais Proxima", Func = function() teleportToNearestFruit() end})
 CmdLeft:AddButton({Text = "Parar TP", Func = function() stopTeleport(); Library:Notify("TP parado.", 2) end})
+CmdLeft:AddButton({Text = "Resetar Personagem (corrige vida)", Func = function() resetCharacter() end})
 
 -- ============================================================
--- TAB ANTI KICKS  <<< AQUI ESTÃO TODOS OS ANTI-KICKS DE VOLTA
+-- TAB ANTI KICKS (sem os 2 botões ATIVAR/DESATIVAR TUDO)
 -- ============================================================
 local AKLeft  = Tabs.AntiKicks:AddLeftGroupbox("Anti-Kick")
 local AKRight = Tabs.AntiKicks:AddRightGroupbox("Anti Input / Desync")
 
--- ANTI-KICK #1 (BestAntiKick) — hooks game.Shutdown + Players.ClearAllChildren
 AKLeft:AddToggle("BestAntiKick", {
     Text = "Best Anti-Kick (Shutdown + ClearAll)",
     Default = false,
     Tooltip = "Bloqueia game.Shutdown e Players.ClearAllChildren.",
     Callback = function(v) toggleBestAntiKick(v) end,
 })
-
--- ANTI-KICK #2 (BestBestAntiKick) — BestAntiKick + Anti-267 (Kick/Disconnect/FireServer patterns)
 AKLeft:AddToggle("BestBestAntiKick", {
     Text = "Best Best Anti-Kick (+ Anti-267)",
     Default = false,
@@ -2024,24 +2088,11 @@ AKLeft:AddToggle("BestBestAntiKick", {
     Callback = function(v) setBestBestAntiKick(v) end,
 })
 
--- Preset: ativa TODOS os anti-kicks + Anti Input de uma vez
-AKLeft:AddButton({
-    Text = "ATIVAR TUDO (Best Best Best Anti-Kick)",
-    Func = function() setBestBestBestAntiKick(true) end,
-})
-AKLeft:AddButton({
-    Text = "DESATIVAR TUDO (Best Best Best Anti-Kick)",
-    Func = function() setBestBestBestAntiKick(false) end,
-})
-
--- Anti Input (já existia)
 AKRight:AddToggle("AntiInput", {
     Text = "Anti Input (teleporte forcado)",
     Default = false,
     Callback = function(v) setAntiInput(v) end,
 })
-
--- Desync
 AKRight:AddToggle("Desync", {
     Text = "Desync",
     Default = false,
@@ -2059,4 +2110,4 @@ task.spawn(function()
     end
 end)
 
-Library:Notify("Choco Hub | Blox Fruits carregado! Anti-Kicks prontos.", 5)
+Library:Notify("Choco Hub | Blox Fruits carregado!", 5)
