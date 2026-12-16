@@ -1,8 +1,10 @@
 -- ============================================================
--- CHOCO HUB | Blox Fruits — OBSIDIAN VERSION (FULL + FIX v2)
--- + Double Jump + Anti Input corrigido (bloqueia PivotTo e
---   monitor de posição agressivo)
--- + Aimbot em NPCs/Inimigos + Wallbang + Anti-Kick + Speed Hook
+-- CHOCO HUB | Blox Fruits — OBSIDIAN VERSION (v3 FIX)
+-- + Anti Input v3 (bloqueia Move/MoveTo + BodyMovers + CFrame total)
+-- + Double Jump v2 (funciona sem energia, aceita Jumping/Freefall)
+-- + X = Teleporte pro mouse (obrigatório, fora do menu)
+-- + NPC visibility fix (forca LocalTransparencyModifier = 0)
+-- + Aimbot + Wallbang + Anti-Kick + Speed Hook
 -- + SEM health boost (vida normal)
 -- ============================================================
 local Players = game:GetService("Players")
@@ -118,6 +120,7 @@ local Config = {
     Wallbang = false,
     JoinLeaveNotify = false,
     DesyncEnabled = false,
+    NPCSVisibilityFix = true,  -- sempre on, sem UI
 }
 
 local State = {
@@ -165,6 +168,13 @@ local State = {
     SpeedHookInstalled = false,
     SpeedOldNewIndex = nil,
     AntiInputRevertCount = 0,
+    AntiInputPinConnection = nil,
+    AntiInputChildConn = nil,
+    AntiInputBlockedClasses = {
+        "BodyVelocity", "BodyPosition", "BodyGyro", "BodyForce", "BodyThrust",
+        "RocketPropulsion", "LinearVelocity", "AlignPosition", "AlignOrientation",
+        "VectorForce", "Torque", "AngularVelocity",
+    },
 }
 
 -- Forward declarations
@@ -173,7 +183,7 @@ local installNamecallHook, installFloorMaterialSpoof
 local installAnti267Hooks, toggleBestAntiKick, setBestBestAntiKick, setBestBestBestAntiKick
 local setAntiInput, installAntiInputHooks
 local installSpeedHook
-local AntiInput  -- forward declarado para ser capturado pelos hooks
+local AntiInput
 
 -- ============================================================
 -- HELPERS
@@ -281,7 +291,7 @@ task.spawn(function()
 end)
 
 -- ============================================================
--- SPEED HOOK (__newindex) — burla o reset do WalkSpeed do jogo
+-- SPEED HOOK
 -- ============================================================
 installSpeedHook = function()
     if State.SpeedHookInstalled then return end
@@ -725,7 +735,7 @@ installNamecallHook = function()
 
             local method = getnamecallmethod()
 
-            -- Fly / Desync: spoof de GetState
+            -- Fly/Desync: spoof GetState
             if method == "GetState" and Config.FlyEnabled and State.FlyHumanoid and self == State.FlyHumanoid then
                 local realState = oldNamecall(self, ...)
                 if realState == Enum.HumanoidStateType.Freefall or realState == Enum.HumanoidStateType.Physics then
@@ -734,7 +744,18 @@ installNamecallHook = function()
                 return realState
             end
 
-            -- PivotTo / SetPrimaryPartCFrame: bloqueia Fly/Desync E Anti Input
+            -- Anti Input v3: bloqueia Humanoid:Move/MoveTo (o jogo puxa você pra um ponto)
+            if method == "MoveTo" or method == "Move" or method == "MoveToAndJump" then
+                if AntiInput and AntiInput.Enabled
+                    and not State.Teleporting and not State.ManualReset
+                    and not Config.FlyEnabled and not Config.DesyncEnabled
+                then
+                    local isLocalHum = (self:IsA("Humanoid") and self.Parent == LocalPlayer.Character)
+                    if isLocalHum then return end
+                end
+            end
+
+            -- Anti Input v3: bloqueia PivotTo / SetPrimaryPartCFrame
             if method == "PivotTo" or method == "SetPrimaryPartCFrame" then
                 if (Config.FlyEnabled or Config.DesyncEnabled) and self == LocalPlayer.Character then
                     return
@@ -751,7 +772,7 @@ installNamecallHook = function()
                 end
             end
 
-            -- BulkMoveTo: bloqueia Fly/Desync E Anti Input
+            -- BulkMoveTo
             if method == "BulkMoveTo" then
                 local args = {...}
                 local parts = args[1]
@@ -893,7 +914,7 @@ setBestBestBestAntiKick = function(state)
                 if Library.Options.AntiInput then pcall(function() Library.Options.AntiInput:SetValue(true) end) end
             end
         end)
-        Library:Notify("Best Best Best Anti-Kick ativado — Anti Input + Anti-267 + Shutdown hooks!", 4)
+        Library:Notify("Best Best Best Anti-Kick ativado!", 4)
     else
         toggleBestAntiKick(false)
         Config.AntiInput = false
@@ -910,11 +931,48 @@ setBestBestBestAntiKick = function(state)
 end
 
 -- ============================================================
--- ANTI INPUT (v2 — bloqueia PivotTo + monitor agressivo)
+-- ANTI INPUT v3
 -- ============================================================
 AntiInput = {
-    Enabled = false, OldNewIndex = nil, OldPivotTo = nil, OldSetPrimaryPartCFrame = nil, Hooked = false,
+    Enabled = false, OldNewIndex = nil, Hooked = false,
 }
+
+-- Remove BodyMovers / Constraints do character (o jogo usa isso pra te puxar/flutuar)
+local function destroyCharacterMov ers(char)
+    if not char then return end
+    for _, d in ipairs(char:GetDescendants()) do
+        local cn = d.ClassName
+        for _, blocked in ipairs(State.AntiInputBlockedClasses) do
+            if cn == blocked then
+                pcall(function() d:Destroy() end)
+                break
+            end
+        end
+    end
+end
+
+-- Listener pra quando BodyMover/Constraint é adicionado
+local function attachAntiInputChildListener(char)
+    if State.AntiInputChildConn then
+        pcall(function() State.AntiInputChildConn:Disconnect() end)
+        State.AntiInputChildConn = nil
+    end
+    if not char then return end
+    State.AntiInputChildConn = char.DescendantAdded:Connect(function(d)
+        if not AntiInput.Enabled then return end
+        if State.Teleporting or State.ManualReset then return end
+        if Config.FlyEnabled or Config.DesyncEnabled then return end
+        local cn = d.ClassName
+        for _, blocked in ipairs(State.AntiInputBlockedClasses) do
+            if cn == blocked then
+                task.defer(function()
+                    if d and d.Parent then pcall(function() d:Destroy() end) end
+                end)
+                break
+            end
+        end
+    end)
+end
 
 installAntiInputHooks = function()
     if AntiInput.Hooked then return end
@@ -945,11 +1003,23 @@ installAntiInputHooks = function()
                                 return AntiInput.OldNewIndex(self, key, value)
                             end
                         end
+                        -- v3: threshold 3 studs (bloqueia praticamente tudo)
                         if typeof(value) == "CFrame" or typeof(value) == "Vector3" then
                             local pos = (typeof(value) == "CFrame") and value.Position or value
                             local dist = (pos - self.Position).Magnitude
-                            -- bloqueia qualquer set que mova mais de 50 studs de uma vez
-                            if dist > 50 then return end
+                            if dist > 3 then return end
+                        end
+                    end
+                    -- v3: bloqueia escrita em WalkSpeed/JumpPower/Jump quando anti-input on
+                    if (key == "WalkSpeed" or key == "JumpPower" or key == "Jump")
+                        and self:IsA("Humanoid") and self.Parent == LocalPlayer.Character
+                        and not Config.SpeedEnabled and not Config.JumpEnabled
+                    then
+                        if typeof(value) == "number" and (key == "WalkSpeed" and value < 16 or key == "JumpPower" and value < 50) then
+                            return
+                        end
+                        if key == "Jump" and value == true then
+                            -- deixa o pulo normal, mas bloqueia se estiver no ar com double jump
                         end
                     end
                 end
@@ -965,17 +1035,24 @@ setAntiInput = function(state)
     AntiInput.Enabled = state
     if state then
         installAntiInputHooks()
-        installNamecallHook()  -- garante bloqueio de PivotTo/SetPrimaryPartCFrame/BulkMoveTo
+        installNamecallHook()
         local char = LocalPlayer.Character
         if char then
             local root = getRoot(char)
             if root then State.LastSafePosition = root.Position end
+            attachAntiInputChildListener(char)
+            destroyCharacterMovers(char)
         end
     else
         State.LastSafePosition = nil
+        if State.AntiInputChildConn then
+            pcall(function() State.AntiInputChildConn:Disconnect() end)
+            State.AntiInputChildConn = nil
+        end
     end
 end
 
+-- Monitor agressivo v3: Heartbeat + BindToRenderStep
 RunService.Heartbeat:Connect(function(dt)
     if State.ScriptClosed then return end
     if not AntiInput.Enabled then return end
@@ -987,7 +1064,6 @@ RunService.Heartbeat:Connect(function(dt)
     if tick() < State.SpawnGraceUntil then State.LastSafePosition = root.Position; return end
     if State.Teleporting or State.ManualReset then State.LastSafePosition = root.Position; return end
 
-    -- Modo Fly/Desync: checagem mais permissiva (velocidade controlada)
     if Config.FlyEnabled or Config.DesyncEnabled then
         if State.LastSafePosition then
             local actualDist = (root.Position - State.LastSafePosition).Magnitude
@@ -1005,11 +1081,11 @@ RunService.Heartbeat:Connect(function(dt)
         return
     end
 
-    -- Modo normal: threshold fixo BAIXO (25 studs/frame @60fps) + ajuste por dt
+    -- Modo normal: threshold 10 studs/frame (mais restrito que v2)
     if State.LastSafePosition then
         local dist = (root.Position - State.LastSafePosition).Magnitude
         local frameRatio = math.clamp(dt / (1/60), 0.5, 3)
-        local maxAllowed = 25 * frameRatio
+        local maxAllowed = 10 * frameRatio
         if dist > maxAllowed then
             State.AntiInputRevertCount = (State.AntiInputRevertCount or 0) + 1
             pcall(function()
@@ -1023,10 +1099,37 @@ RunService.Heartbeat:Connect(function(dt)
         end
     end
     State.LastSafePosition = root.Position
+    destroyCharacterMovers(char)
+end)
+
+-- Pin extra via BindToRenderStep (última prioridade — depois de tudo do jogo)
+pcall(function()
+    RunService:BindToRenderStep("ChocoAntiInputPin", Enum.RenderPriority.Last.Value + 1, function()
+        if State.ScriptClosed then return end
+        if not AntiInput.Enabled then return end
+        if Config.FlyEnabled or Config.DesyncEnabled then return end
+        if State.Teleporting or State.ManualReset then return end
+        if tick() < State.SpawnGraceUntil then return end
+        local char = LocalPlayer.Character; if not char then return end
+        local root = char:FindFirstChild("HumanoidRootPart")
+        if not root or not root.Parent then return end
+        local hum = char:FindFirstChildOfClass("Humanoid")
+        if hum and hum.Health <= 0 then return end
+        if State.LastSafePosition then
+            local dist = (root.Position - State.LastSafePosition).Magnitude
+            if dist > 15 then
+                pcall(function()
+                    root.CFrame = CFrame.new(State.LastSafePosition)
+                    root.Velocity = Vector3.zero
+                    root.AssemblyLinearVelocity = Vector3.zero
+                end)
+            end
+        end
+    end)
 end)
 
 -- ============================================================
--- ANTI FALL (SEM health boost — só bloqueia estados)
+-- ANTI FALL
 -- ============================================================
 local function enforceFallProtection()
     if State.ScriptClosed then return end
@@ -1063,7 +1166,7 @@ local function enforceFallProtection()
 end
 
 -- ============================================================
--- FLY (SEM health boost)
+-- FLY
 -- ============================================================
 local FlyKeys = {W=false, A=false, S=false, D=false, E=false, Shift=false, Space=false}
 
@@ -1223,7 +1326,7 @@ UserInputService.InputEnded:Connect(function(input)
 end)
 
 -- ============================================================
--- DESYNC (SEM health boost)
+-- DESYNC
 -- ============================================================
 destroyDesyncGhost = function()
     if State.DesyncGhost then pcall(function() State.DesyncGhost:Destroy() end); State.DesyncGhost = nil end
@@ -1442,7 +1545,7 @@ stopDesync = function()
 end
 
 -- ============================================================
--- TELEPORTE SEGURO (SEM health boost)
+-- TELEPORTE SEGURO
 -- ============================================================
 local Teleport = {Active = false, Connection = nil}
 stopTeleport = function()
@@ -1520,7 +1623,30 @@ safeTeleport = function(targetCFrame, speed, trackFn)
 end
 
 -- ============================================================
--- CHARACTER ADDED (SEM health boost)
+-- X = TELEPORTE PRO MOUSE (obrigatório, fora do menu, sempre ativo)
+-- ============================================================
+UserInputService.InputBegan:Connect(function(input, gp)
+    if gp then return end
+    if State.ScriptClosed then return end
+    if input.KeyCode ~= Enum.KeyCode.X then return end
+    if State.Teleporting then return end
+    local cam = Workspace.CurrentCamera; if not cam then return end
+    local mousePos = UserInputService:GetMouseLocation()
+    local ray = cam:ViewportPointToRay(mousePos.X, mousePos.Y)
+    local char = LocalPlayer.Character; if not char then return end
+    local params = RaycastParams.new()
+    params.FilterType = Enum.RaycastFilterType.Exclude
+    params.FilterDescendantsInstances = { char }
+    if State.DesyncGhost then table.insert(params.FilterDescendantsInstances, State.DesyncGhost) end
+    params.IgnoreWater = true
+    local result = Workspace:Raycast(ray.Origin, ray.Direction * 5000, params)
+    if result and result.Position then
+        safeTeleport(CFrame.new(result.Position + Vector3.new(0, 5, 0)), Config.TeleportSpeed)
+    end
+end)
+
+-- ============================================================
+-- CHARACTER ADDED
 -- ============================================================
 LocalPlayer.CharacterAdded:Connect(function(newChar)
     if State.ScriptClosed then return end
@@ -1544,7 +1670,11 @@ LocalPlayer.CharacterAdded:Connect(function(newChar)
     HardProtect.Connections = {}
     if HardProtect.Enabled or Config.AntiFallAll or Config.FlyEnabled or Config.DesyncEnabled then setHardProtection(true) end
     AntiInput.Hooked = false
-    if AntiInput.Enabled then installAntiInputHooks(); installNamecallHook() end
+    if AntiInput.Enabled then
+        installAntiInputHooks(); installNamecallHook()
+        attachAntiInputChildListener(newChar)
+        if root then State.LastSafePosition = root.Position end
+    end
     if Config.AntiFallAll then
         if hum then
             pcall(function()
@@ -1623,7 +1753,7 @@ local function updateAimbot()
 end
 
 -- ============================================================
--- ESP
+-- ESP + NPC VISIBILITY FIX
 -- ============================================================
 local function clearAllESP()
     for key, data in pairs(State.ESPCache) do
@@ -1655,6 +1785,21 @@ local function updateESPForModel(model, text, color, activeKeys)
         State.ESPCache[key].HL.FillColor = color
         State.ESPCache[key].HL.OutlineColor = color
         State.ESPCache[key].Text.TextColor3 = color
+    end
+
+    -- FIX NPC visibility: forca LocalTransparencyModifier = 0 e Transparency nao-total
+    if Config.NPCSVisibilityFix then
+        for _, d in ipairs(model:GetDescendants()) do
+            if d:IsA("BasePart") then
+                if d.LocalTransparencyModifier ~= 0 then
+                    pcall(function() d.LocalTransparencyModifier = 0 end)
+                end
+                -- Se o jogo setou Transparency > 0.95 pra esconder, forca 0 (só para NPCs)
+                if d.Transparency > 0.95 and d.Transparency < 1 then
+                    pcall(function() d.Transparency = 0 end)
+                end
+            end
+        end
     end
 end
 
@@ -1900,18 +2045,18 @@ local function setXray(state)
 end
 
 -- ============================================================
--- DOUBLE JUMP
+-- DOUBLE JUMP v2 (funciona sem energia, aceita Jumping/Freefall)
 -- ============================================================
 local djAirJumps = 0
-local djCanJump = false
 local djLastGroundTime = 0
+local djLastSpaceTime = 0
 
 RunService.Heartbeat:Connect(function(dt)
     if State.ScriptClosed then return end
-    if not Config.DoubleJump then djCanJump = false; djAirJumps = 0; return end
+    if not Config.DoubleJump then djAirJumps = 0; return end
     local char = LocalPlayer.Character
     local hum = char and char:FindFirstChildOfClass("Humanoid")
-    if not hum then djCanJump = false; djAirJumps = 0; return end
+    if not hum then djAirJumps = 0; return end
     local st = hum:GetState()
     if st == Enum.HumanoidStateType.Running
         or st == Enum.HumanoidStateType.Landed
@@ -1919,13 +2064,8 @@ RunService.Heartbeat:Connect(function(dt)
         or st == Enum.HumanoidStateType.Climbing
         or st == Enum.HumanoidStateType.Swimming
         or st == Enum.HumanoidStateType.Dead then
-        djCanJump = false
         djAirJumps = 0
         djLastGroundTime = tick()
-    elseif st == Enum.HumanoidStateType.Freefall or st == Enum.HumanoidStateType.Jumping then
-        djCanJump = (djAirJumps < 1)
-    else
-        djCanJump = false
     end
 end)
 
@@ -1933,18 +2073,27 @@ UserInputService.InputBegan:Connect(function(input, gp)
     if gp then return end
     if State.ScriptClosed then return end
     if input.KeyCode ~= Enum.KeyCode.Space then return end
+    djLastSpaceTime = tick()
     if not Config.DoubleJump then return end
-    if not djCanJump then return end
     if Config.FlyEnabled or Config.DesyncEnabled then return end
     if State.Teleporting or State.ManualReset then return end
+
+    -- Evita contar o 1º pulo (do chão): se < 120ms desde ground, ignora
     if tick() - djLastGroundTime < 0.12 then return end
+
     local char = LocalPlayer.Character
     local hum = char and char:FindFirstChildOfClass("Humanoid")
     local root = char and char:FindFirstChild("HumanoidRootPart")
     if not hum or not root then return end
-    if hum:GetState() ~= Enum.HumanoidStateType.Freefall then return end
+
+    local st = hum:GetState()
+    -- v2: aceita Jumping E Freefall (antes só Freefall)
+    if st ~= Enum.HumanoidStateType.Jumping and st ~= Enum.HumanoidStateType.Freefall then
+        return
+    end
+    if djAirJumps >= 1 then return end
+
     djAirJumps = djAirJumps + 1
-    djCanJump = false
     local power = Config.DoubleJumpPower or 60
     if Config.JumpEnabled and Config.JumpValue and Config.JumpValue > power then
         power = Config.JumpValue
@@ -1952,7 +2101,25 @@ UserInputService.InputBegan:Connect(function(input, gp)
     if hum.UseJumpPower and hum.JumpPower and hum.JumpPower > power then
         power = hum.JumpPower
     end
+
+    -- Aplica velocity inicial
     root.Velocity = Vector3.new(root.Velocity.X, math.max(power, 50), root.Velocity.Z)
+    -- Força estado Jumping (burlar check de energia)
+    pcall(function() hum:ChangeState(Enum.HumanoidStateType.Jumping) end)
+
+    -- Re-aplica em 3 frames pra combater o reset de velocidade do jogo
+    task.spawn(function()
+        for i = 1, 3 do
+            task.wait()
+            if State.ScriptClosed then return end
+            if not root or not root.Parent then return end
+            if not hum or not hum.Parent then return end
+            local v = root.Velocity
+            if v.Y < power * 0.4 then
+                root.Velocity = Vector3.new(v.X, power, v.Z)
+            end
+        end
+    end)
 end)
 
 -- ============================================================
@@ -2084,9 +2251,9 @@ PlayerLeft:AddSlider("SpeedValue", {Text = "Velocidade", Default = 60, Min = 16,
 PlayerLeft:AddToggle("JumpPower", {Text = "Jump Power", Default = false, Callback = function(v) Config.JumpEnabled = v end})
 PlayerLeft:AddSlider("JumpValue", {Text = "Altura do Pulo", Default = 120, Min = 50, Max = 500, Rounding = 0, Callback = function(v) Config.JumpValue = v end})
 PlayerLeft:AddToggle("DoubleJump", {
-    Text = "Double Jump (pulo duplo no ar)",
+    Text = "Double Jump v2 (pulo duplo no ar)",
     Default = false,
-    Tooltip = "Aperte Espaco no ar para dar um segundo pulo.",
+    Tooltip = "Aperte Espaco no ar para dar um 2o pulo. Funciona sem energia.",
     Callback = function(v) Config.DoubleJump = v end,
 })
 PlayerLeft:AddSlider("DoubleJumpPower", {
@@ -2218,9 +2385,9 @@ AKLeft:AddToggle("BestBestAntiKick", {
 })
 
 AKRight:AddToggle("AntiInput", {
-    Text = "Anti Input v2 (bloqueia PivotTo + teleporte)",
+    Text = "Anti Input v3 (MoveTo + BodyMover + CFrame)",
     Default = false,
-    Tooltip = "Bloqueia PivotTo/SetPrimaryPartCFrame/BulkMoveTo e reverte qualquer salto >25 studs/frame.",
+    Tooltip = "Bloqueia Humanoid:Move/MoveTo, destroi BodyMovers/Constraints, bloqueia CFrame >3 studs e faz pin em alta prioridade.",
     Callback = function(v) setAntiInput(v) end,
 })
 AKRight:AddToggle("Desync", {
@@ -2240,4 +2407,4 @@ task.spawn(function()
     end
 end)
 
-Library:Notify("Choco Hub | Blox Fruits v2 carregado!", 5)
+Library:Notify("Choco Hub v3 | Blox Fruits carregado! (X = TP mouse)", 6)
