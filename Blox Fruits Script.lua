@@ -1,11 +1,10 @@
 -- ============================================================
--- CHOCO HUB | Blox Fruits — OBSIDIAN VERSION (v3.3)
--- + 3 Anti-Kicks: Best / Best Best / Best Best Best (NUCLEAR)
--- + Fly v13: ground spoof reforçado + bloqueio de revert de CFrame + state Running forçado
--- + HP Indicator visual (sempre mostra HP atual/max)
--- + Anti Input v3 corrigido (não interfere com Speed/Fly/DoubleJump)
--- + Double Jump v2, Aimbot, Wallbang, ESP, Desync, X=TP mouse suave (tween)
--- + SEM health boost (vida normal)
+-- CHOCO HUB | Blox Fruits — OBSIDIAN VERSION (v3.4)
+-- + 9 Anti-Kicks (clássico + 8 níveis de força crescente)
+-- + Fly v14: anchored + manual CFrame + position lock (anti-trap)
+-- + HP Indicator REMOVIDO
+-- + Anti Input v3 corrigido
+-- + Double Jump v2, Aimbot, Wallbang, ESP, Desync, X=TP suave
 -- ============================================================
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -93,7 +92,6 @@ local Config = {
     Noclip = false, AntiFallAll = false, AntiInput = false, AntiInputMaxDistance = 1000,
     TeleportSpeed = 350, ForceDay = false, ForceNight = false, CameraFOV = 70,
     Wallbang = false, JoinLeaveNotify = false, DesyncEnabled = false, NPCSVisibilityFix = true,
-    BestAntiKick = false, BestBestAntiKick = false, BestBestBestAntiKick = false,
 }
 
 local State = {
@@ -101,18 +99,16 @@ local State = {
     WalkFlinging = false, Fullbright = false, Xray = false, DayNightConnection = nil,
     FullbrightConnection = nil, XrayPlayerHighlights = {}, Teleporting = false,
     LastSafePosition = nil, SpawnGraceUntil = 0, ManualReset = false,
-    FlyBodyVelocity = nil, FlyBodyGyro = nil, FlyConnection = nil, FlyGroundPart = nil, FlyHumanoid = nil,
+    FlyConnection = nil, FlyLockConnection = nil, FlyGroundPart = nil, FlyHumanoid = nil, FlyLogicalPos = nil,
     OriginalFallenDestroyHeight = Workspace.FallenPartsDestroyHeight,
-    NamecallHooked = false, Anti267Hooked = false, OldAnti267Namecall = nil,
+    NamecallHooked = false, OldAnti267Namecall = nil,
     NotifyGui = nil, NotifyContainer = nil, DesyncConnection = nil, DesyncGhost = nil,
     DesyncServerCFrame = nil, DesyncVelY = 0, DesyncGrounded = false,
     DesyncOriginalMaxHealth = 100, DesyncHipOffset = nil,
     CharacterParts = {}, OriginalCanCollide = {}, NoclipApplied = false,
     OldIndexHook = nil, FloorSpoofInstalled = false, WallbangCache = {}, WallbangCacheTime = 0,
     ChatTypingSound = nil, SpeedHookInstalled = false, SpeedOldNewIndex = nil,
-    AntiInputRevertCount = 0, AntiInputChildConn = nil,
-    HpGui = nil, HpFill = nil, HpLabel = nil, HpFrame = nil,
-    FlySpoofHooked = false, FlyOldNewIndex = nil,
+    AntiInputRevertCount = 0, AntiInputChildConn = nil, FlySpoofHooked = false,
     AntiInputBlockedClasses = {
         "BodyVelocity","BodyPosition","BodyGyro","BodyForce","BodyThrust",
         "RocketPropulsion","LinearVelocity","AlignPosition","AlignOrientation",
@@ -122,11 +118,8 @@ local State = {
 
 local safeTeleport, stopTeleport, startDesync, stopDesync, destroyDesyncGhost
 local installNamecallHook, installFloorMaterialSpoof
-local installAnti267Hooks
 local setAntiInput, installAntiInputHooks
-local installSpeedHook
-local setBestAntiKick, setBestBestAntiKick, setBestBestBestAntiKick
-local AntiInput
+local installSpeedHook, AntiInput
 
 -- ============================================================
 -- HELPERS
@@ -153,76 +146,7 @@ local function ensureCameraOnHumanoid(hum)
 end
 
 -- ============================================================
--- HP INDICATOR (novo - resolve bug visual da vida)
--- ============================================================
-local function ensureHpGui()
-    if State.HpGui and State.HpGui.Parent then return end
-    local parent = (gethui and gethui()) or game:GetService("CoreGui")
-    local sg = Instance.new("ScreenGui")
-    sg.Name = "ChocoHpIndicator"; sg.ResetOnSpawn = false; sg.IgnoreGuiInset = true
-    pcall(function() sg.Parent = parent end)
-    if not sg.Parent then pcall(function() sg.Parent = LocalPlayer:WaitForChild("PlayerGui") end) end
-    local frame = Instance.new("Frame")
-    frame.Size = UDim2.new(0, 190, 0, 54)
-    frame.Position = UDim2.new(0, 18, 1, -80)
-    frame.BackgroundColor3 = Color3.fromRGB(15, 15, 20)
-    frame.BackgroundTransparency = 0.25; frame.BorderSizePixel = 0
-    frame.Parent = sg
-    local corner = Instance.new("UICorner"); corner.CornerRadius = UDim.new(0, 8); corner.Parent = frame
-    local stroke = Instance.new("UIStroke"); stroke.Color = Color3.fromRGB(0, 150, 255)
-    stroke.Thickness = 1.2; stroke.Transparency = 0.35; stroke.Parent = frame
-    local barBg = Instance.new("Frame")
-    barBg.Size = UDim2.new(1, -16, 0, 12); barBg.Position = UDim2.new(0, 8, 0, 8)
-    barBg.BackgroundColor3 = Color3.fromRGB(40, 40, 48); barBg.BorderSizePixel = 0; barBg.Parent = frame
-    local bgCorner = Instance.new("UICorner"); bgCorner.CornerRadius = UDim.new(0, 4); bgCorner.Parent = barBg
-    local fill = Instance.new("Frame")
-    fill.Name = "Fill"; fill.Size = UDim2.new(1, 0, 1, 0); fill.BorderSizePixel = 0
-    fill.BackgroundColor3 = Color3.fromRGB(0, 220, 80); fill.Parent = barBg
-    local fCorner = Instance.new("UICorner"); fCorner.CornerRadius = UDim.new(0, 4); fCorner.Parent = fill
-    local label = Instance.new("TextLabel")
-    label.Size = UDim2.new(1, -16, 0, 22); label.Position = UDim2.new(0, 8, 0, 24)
-    label.BackgroundTransparency = 1; label.Text = "HP: --/--"
-    label.TextColor3 = Color3.fromRGB(235, 235, 235); label.Font = Enum.Font.GothamBold
-    label.TextSize = 13; label.TextXAlignment = Enum.TextXAlignment.Left; label.Parent = frame
-    local status = Instance.new("TextLabel")
-    status.Name = "Status"; status.Size = UDim2.new(1, -16, 0, 14); status.Position = UDim2.new(0, 8, 0, 40)
-    status.BackgroundTransparency = 1; status.Text = ""; status.TextColor3 = Color3.fromRGB(120, 220, 120)
-    status.Font = Enum.Font.Gotham; status.TextSize = 10; status.TextXAlignment = Enum.TextXAlignment.Left; status.Parent = frame
-    State.HpGui = sg; State.HpFill = fill; State.HpLabel = label; State.HpFrame = frame
-    State.HpStatus = status
-end
-
-local function updateHpIndicator()
-    ensureHpGui()
-    if not State.HpGui or not State.HpGui.Parent then return end
-    local char = LocalPlayer.Character
-    local hum = char and char:FindFirstChildOfClass("Humanoid")
-    if not hum then
-        State.HpLabel.Text = "HP: --/--"
-        State.HpFill.Size = UDim2.new(0, 0, 1, 0)
-        State.HpStatus.Text = ""
-        return
-    end
-    local hp = math.floor(hum.Health + 0.5)
-    local maxHp = math.floor(hum.MaxHealth + 0.5)
-    State.HpLabel.Text = string.format("HP: %d/%d", hp, maxHp)
-    local ratio = maxHp > 0 and math.clamp(hp / maxHp, 0, 1) or 0
-    State.HpFill.Size = UDim2.new(ratio, 0, 1, 0)
-    if ratio > 0.5 then State.HpFill.BackgroundColor3 = Color3.fromRGB(0, 220, 80)
-    elseif ratio > 0.25 then State.HpFill.BackgroundColor3 = Color3.fromRGB(255, 200, 0)
-    else State.HpFill.BackgroundColor3 = Color3.fromRGB(255, 50, 50) end
-    local protActive = (HardProtect and HardProtect.Enabled) or Config.AntiFallAll or Config.FlyEnabled or Config.DesyncEnabled
-    if protActive then
-        State.HpStatus.Text = "PROTEGIDO — vida travada em max"
-        State.HpStatus.TextColor3 = Color3.fromRGB(120, 220, 120)
-    else
-        State.HpStatus.Text = "Vida normal"
-        State.HpStatus.TextColor3 = Color3.fromRGB(180, 180, 180)
-    end
-end
-
--- ============================================================
--- SOUND HELPER
+-- SOUND
 -- ============================================================
 local function playSoundById(soundId)
     local s = Instance.new("Sound")
@@ -233,7 +157,7 @@ local function playSoundById(soundId)
 end
 
 -- ============================================================
--- SOM DE DIGITAÇÃO NO CHAT
+-- SOM CHAT
 -- ============================================================
 local CHAT_TYPING_SOUND_ID = "79559653480628"
 local function startChatTypingSound()
@@ -293,7 +217,6 @@ installSpeedHook = function()
         setreadonly(mt, true)
     end)
 end
-
 pcall(function()
     RunService:BindToRenderStep("ChocoSpeedHack", Enum.RenderPriority.Last.Value + 1, function()
         if State.ScriptClosed then return end
@@ -330,7 +253,7 @@ local function applyNoclipToCharacter(enabled)
 end
 
 -- ============================================================
--- TIME / FACÇÃO
+-- TEAM/FACTION
 -- ============================================================
 local function getTeamType(plr)
     if not plr then return "Neutral" end
@@ -544,7 +467,7 @@ local function setHardProtection(state)
 end
 
 -- ============================================================
--- SPOOF FLOOR / GETSTATE + FLY SPOOF REFORÇADO
+-- SPOOF FLOOR / GETSTATE
 -- ============================================================
 installFloorMaterialSpoof = function()
     if State.FloorSpoofInstalled then return end
@@ -670,7 +593,6 @@ installNamecallHook = function()
             if WallbangReentrant or checkcaller() then return oldNamecall(self, ...) end
             local method = getnamecallmethod()
 
-            -- Fly/Desync: spoof GetState
             if method == "GetState" and Config.FlyEnabled and State.FlyHumanoid and self == State.FlyHumanoid then
                 local realState = oldNamecall(self, ...)
                 if realState == Enum.HumanoidStateType.Freefall or realState == Enum.HumanoidStateType.Physics
@@ -679,7 +601,6 @@ installNamecallHook = function()
                 return realState
             end
 
-            -- Anti Input: bloqueia Move/MoveTo
             if method == "MoveTo" or method == "Move" or method == "MoveToAndJump" then
                 if AntiInput and AntiInput.Enabled and not State.Teleporting and not State.ManualReset
                     and not Config.FlyEnabled and not Config.DesyncEnabled
@@ -690,7 +611,6 @@ installNamecallHook = function()
                 end
             end
 
-            -- Anti Input: PivotTo / SetPrimaryPartCFrame
             if method == "PivotTo" or method == "SetPrimaryPartCFrame" then
                 if (Config.FlyEnabled or Config.DesyncEnabled) and self == LocalPlayer.Character then return end
                 if AntiInput and AntiInput.Enabled and not State.Teleporting and not State.ManualReset
@@ -703,7 +623,6 @@ installNamecallHook = function()
                 end
             end
 
-            -- BulkMoveTo
             if method == "BulkMoveTo" then
                 local args = {...}; local parts = args[1]
                 if typeof(parts) == "table" then
@@ -721,7 +640,6 @@ installNamecallHook = function()
                 end
             end
 
-            -- Wallbang
             if Config.Wallbang then
                 if method == "FindPartOnRayWithIgnoreList" or method == "FindPartOnRay" or method == "FindPartOnRayWithWhitelist" then
                     local args = {...}; local ray = args[1]
@@ -753,196 +671,206 @@ local function setWallbang(state)
 end
 
 -- ============================================================
--- ANTI-KICK BASE: Anti-267 (usado pelo Best Best)
+-- SISTEMA UNIFICADO DE 9 ANTI-KICKS
 -- ============================================================
-installAnti267Hooks = function()
-    if State.Anti267Hooked then return end
-    State.Anti267Hooked = true
+local AK = {
+    Classic = false,     -- só bloqueia Kick
+    Best = false,        -- Shutdown + ClearAll
+    BestBest = false,    -- Best + Anti-267 (Kick + Disconnect + remotes)
+    BestBestBest = false,-- NUCLEAR
+    Pro = false,         -- Kick + Disconnect
+    Ultra = false,       -- Pro + remotes anticheat
+    Max = false,         -- Ultra + Shutdown + ClearAll
+    Titan = false,       -- Max + NetworkClient + Player:Kick
+    Omega = false,       -- Titan + HttpService + Anti-267 + tudo
+    HookedNamecall = false, HookedShutdown = false, HookedClearAll = false,
+    HookedNetworkClient = false, HookedPlayerKick = false, HookedHttp = false,
+}
+
+local function akBlockKick()
+    return AK.Classic or AK.Best or AK.BestBest or AK.BestBestBest
+        or AK.Pro or AK.Ultra or AK.Max or AK.Titan or AK.Omega
+end
+local function akBlockDisconnect()
+    return AK.Pro or AK.Ultra or AK.Max or AK.Titan or AK.Omega
+        or AK.BestBest or AK.BestBestBest
+end
+local function akBlockRemotes()
+    return AK.Ultra or AK.Max or AK.Titan or AK.Omega
+        or AK.BestBest or AK.BestBestBest
+end
+local function akBlockShutdown()
+    return AK.Max or AK.Titan or AK.Omega
+        or AK.Best or AK.BestBest or AK.BestBestBest
+end
+local function akBlockClearAll()
+    return AK.Max or AK.Titan or AK.Omega
+        or AK.Best or AK.BestBest or AK.BestBestBest
+end
+local function akBlockNetworkClient()
+    return AK.Titan or AK.Omega
+        or AK.BestBest or AK.BestBestBest
+end
+local function akBlockPlayerKick()
+    return AK.Titan or AK.Omega
+end
+local function akBlockHttp()
+    return AK.Omega
+end
+local function akBlockPivot()
+    return AK.Omega or AK.BestBestBest
+end
+
+local function installAKNamecall()
+    if AK.HookedNamecall then return end
+    AK.HookedNamecall = true
     pcall(function()
         local mt = getrawmetatable(game)
         if not mt or not mt.__namecall then return end
         setreadonly(mt, false)
-        local oldNamecall = mt.__namecall
-        State.OldAnti267Namecall = oldNamecall
+        local old = mt.__namecall
         mt.__namecall = newcclosure(function(self, ...)
-            if State.ScriptClosed then return oldNamecall(self, ...) end
+            if State.ScriptClosed then return old(self, ...) end
+            if checkcaller() then return old(self, ...) end
             local method = getnamecallmethod()
-            if not checkcaller() then
-                if method == "Kick" then return nil end
-                if method == "Disconnect" then return nil end
-                if method == "FireServer" or method == "InvokeServer" then
-                    local name = tostring(self):lower()
-                    local patterns = {
-                        "kick","ban","anticheat","detect","flag","267","exploit","cheat","hack",
-                        "violation","kicked","disconnect","remove","report","suspicious","invalid",
-                        "illegal","abnormal","teleport","speed","fly","air","ground","banned",
-                        "security","moderation","punish","sanction","restrict","block","lock",
-                    }
-                    for _, pat in ipairs(patterns) do
-                        if name:find(pat) then return nil end
-                    end
+            if method == "Kick" and akBlockKick() then return nil end
+            if method == "Disconnect" and akBlockDisconnect() then return nil end
+            if (method == "FireServer" or method == "InvokeServer") and akBlockRemotes() then
+                local name = tostring(self):lower()
+                local patterns = {
+                    "kick","ban","anticheat","detect","flag","267","exploit","cheat","hack",
+                    "violation","kicked","disconnect","remove","report","suspicious","invalid",
+                    "illegal","abnormal","teleport","speed","fly","air","ground","banned",
+                    "security","moderation","punish","sanction","restrict","block","lock",
+                }
+                for _, pat in ipairs(patterns) do
+                    if name:find(pat) then return nil end
                 end
             end
-            return oldNamecall(self, ...)
+            if (method == "PivotTo" or method == "SetPrimaryPartCFrame") and akBlockPivot() then
+                local isChar = (self == LocalPlayer.Character)
+                    or (typeof(self) == "Instance" and self:IsA("BasePart") and self:IsDescendantOf(LocalPlayer.Character))
+                if isChar and not Config.FlyEnabled and not Config.DesyncEnabled then
+                    if not State.Teleporting and not State.ManualReset then return nil end
+                end
+            end
+            return old(self, ...)
         end)
         setreadonly(mt, true)
     end)
+end
+local function installAKShutdown()
+    if AK.HookedShutdown then return end
+    AK.HookedShutdown = true
+    pcall(function()
+        if hookfunction and game.Shutdown then
+            hookfunction(game.Shutdown, newcclosure(function(...) return nil end))
+        end
+    end)
+end
+local function installAKClearAll()
+    if AK.HookedClearAll then return end
+    AK.HookedClearAll = true
+    pcall(function()
+        if hookfunction and Players.ClearAllChildren then
+            hookfunction(Players.ClearAllChildren, newcclosure(function(...) return nil end))
+        end
+    end)
+end
+local function installAKNetworkClient()
+    if AK.HookedNetworkClient then return end
+    AK.HookedNetworkClient = true
     pcall(function()
         local nc = game:GetService("NetworkClient")
         if hookfunction and nc and nc.Disconnect then hookfunction(nc.Disconnect, function() end) end
     end)
 end
-
--- ============================================================
--- ANTI-KICK NÍVEL 1: Best Anti-Kick (Shutdown + ClearAll)
--- ============================================================
-local BestAK = { Installed = false, OldShutdown = nil, OldClearAll = nil }
-
-setBestAntiKick = function(state)
-    Config.BestAntiKick = state
+local function installAKPlayerKick()
+    if AK.HookedPlayerKick then return end
+    AK.HookedPlayerKick = true
     pcall(function()
-        if hookfunction then
-            if state then
-                if not BestAK.OldShutdown then BestAK.OldShutdown = game.Shutdown end
-                hookfunction(game.Shutdown, newcclosure(function(...) return nil end))
-                if not BestAK.OldClearAll then BestAK.OldClearAll = Players.ClearAllChildren end
-                hookfunction(Players.ClearAllChildren, newcclosure(function(...) return nil end))
-                Library:Notify("Best Anti-Kick ativado (Shutdown + ClearAll).", 3)
-            elseif BestAK.OldShutdown then
-                hookfunction(game.Shutdown, BestAK.OldShutdown)
-                if BestAK.OldClearAll then hookfunction(Players.ClearAllChildren, BestAK.OldClearAll) end
-                Library:Notify("Best Anti-Kick desativado.", 2)
-            end
-        end
+        if hookfunction and LocalPlayer.Kick then hookfunction(LocalPlayer.Kick, function() end) end
     end)
 end
-
--- ============================================================
--- ANTI-KICK NÍVEL 2: Best Best Anti-Kick (Best + Anti-267 + NetworkClient)
--- ============================================================
-setBestBestAntiKick = function(state)
-    Config.BestBestAntiKick = state
-    if state then
-        setBestAntiKick(true)
-        installAnti267Hooks()
-        pcall(function()
-            local nc = game:GetService("NetworkClient")
-            if hookfunction and nc and nc.Disconnect and not BestAK.OldNetDis then
-                BestAK.OldNetDis = nc.Disconnect
-                hookfunction(nc.Disconnect, function() end)
-            end
-        end)
-        Library:Notify("Best Best Anti-Kick ativado (Best + Anti-267).", 4)
-    else
-        if not Config.BestBestBestAntiKick then
-            Library:Notify("Best Best Anti-Kick desativado (hooks podem persistir).", 3)
-        end
-    end
-end
-
--- ============================================================
--- ANTI-KICK NÍVEL 3: Best Best Best Anti-Kick (NUCLEAR)
--- ============================================================
-local NukeAK = { Installed = false, OldNamecall = nil, OldHttpReq = nil, OldHttpGet = nil, OldKick = nil }
-
-local function installNuclearAntiKick()
-    if NukeAK.Installed then return end
-    NukeAK.Installed = true
-
-    pcall(function()
-        local mt = getrawmetatable(game)
-        if mt and mt.__namecall then
-            setreadonly(mt, false)
-            NukeAK.OldNamecall = mt.__namecall
-            mt.__namecall = newcclosure(function(self, ...)
-                if State.ScriptClosed then return NukeAK.OldNamecall(self, ...) end
-                if checkcaller() then return NukeAK.OldNamecall(self, ...) end
-                local method = getnamecallmethod()
-
-                if method == "Kick" or method == "Disconnect" then return nil end
-
-                if method == "FireServer" or method == "InvokeServer" then
-                    local name = tostring(self):lower()
-                    local patterns = {
-                        "kick","ban","anticheat","detect","flag","267","exploit","cheat","hack",
-                        "violation","kicked","disconnect","remove","report","suspicious","invalid",
-                        "illegal","abnormal","teleport","speed","fly","air","ground","banned",
-                        "security","moderation","punish","sanction","restrict","block","lock",
-                    }
-                    for _, pat in ipairs(patterns) do
-                        if name:find(pat) then return nil end
-                    end
-                end
-
-                if method == "PivotTo" or method == "SetPrimaryPartCFrame" then
-                    local isChar = (self == LocalPlayer.Character)
-                        or (typeof(self) == "Instance" and self:IsA("BasePart") and self:IsDescendantOf(LocalPlayer.Character))
-                    if isChar and not Config.FlyEnabled and not Config.DesyncEnabled then
-                        if not State.Teleporting and not State.ManualReset then return nil end
-                    end
-                end
-                return NukeAK.OldNamecall(self, ...)
-            end)
-            setreadonly(mt, true)
-        end
-    end)
-
-    pcall(function()
-        if hookfunction and game.Shutdown then
-            if not BestAK.OldShutdown then BestAK.OldShutdown = game.Shutdown end
-            hookfunction(game.Shutdown, newcclosure(function(...) return nil end))
-        end
-    end)
-    pcall(function()
-        if hookfunction and Players.ClearAllChildren then
-            if not BestAK.OldClearAll then BestAK.OldClearAll = Players.ClearAllChildren end
-            hookfunction(Players.ClearAllChildren, newcclosure(function(...) return nil end))
-        end
-    end)
-    pcall(function()
-        local nc = game:GetService("NetworkClient")
-        if hookfunction and nc and nc.Disconnect then
-            if not BestAK.OldNetDis then BestAK.OldNetDis = nc.Disconnect end
-            hookfunction(nc.Disconnect, function() end)
-        end
-    end)
+local function installAKHttp()
+    if AK.HookedHttp then return end
+    AK.HookedHttp = true
     pcall(function()
         local hs = game:GetService("HttpService")
-        if hookfunction and hs and hs.RequestInternal then
-            NukeAK.OldHttpReq = hs.RequestInternal
-            hookfunction(hs.RequestInternal, function() return nil end)
-        end
-        if hookfunction and hs and hs.GetInternal then
-            NukeAK.OldHttpGet = hs.GetInternal
-            hookfunction(hs.GetInternal, function() return nil end)
-        end
-    end)
-    pcall(function()
-        if hookfunction and LocalPlayer.Kick then
-            NukeAK.OldKick = LocalPlayer.Kick
-            hookfunction(LocalPlayer.Kick, function() end)
-        end
+        if hookfunction and hs and hs.RequestInternal then hookfunction(hs.RequestInternal, function() return nil end) end
+        if hookfunction and hs and hs.GetInternal then hookfunction(hs.GetInternal, function() return nil end) end
     end)
 end
 
-setBestBestBestAntiKick = function(state)
-    Config.BestBestBestAntiKick = state
+local function applyAKHooks()
+    installAKNamecall()
+    if akBlockShutdown() then installAKShutdown() end
+    if akBlockClearAll() then installAKClearAll() end
+    if akBlockNetworkClient() then installAKNetworkClient() end
+    if akBlockPlayerKick() then installAKPlayerKick() end
+    if akBlockHttp() then installAKHttp() end
+end
+
+-- Funções de toggle (cada uma liga sua flag e chama applyAKHooks)
+local function setAntiKickClassic(state)
+    AK.Classic = state
+    if state then applyAKHooks(); Library:Notify("Anti Kick (clássico) ativado — só bloqueia Kick.", 3)
+    else Library:Notify("Anti Kick (clássico) desativado.", 2) end
+end
+local function setBestAntiKick(state)
+    AK.Best = state
+    if state then applyAKHooks(); Library:Notify("Best Anti-Kick ativado (Shutdown + ClearAll).", 3)
+    else Library:Notify("Best Anti-Kick desativado.", 2) end
+end
+local function setBestBestAntiKick(state)
+    AK.BestBest = state
+    if state then applyAKHooks(); Library:Notify("Best Best Anti-Kick ativado (Best + Anti-267 + NetworkClient).", 4)
+    else Library:Notify("Best Best Anti-Kick desativado.", 3) end
+end
+local function setBestBestBestAntiKick(state)
+    AK.BestBestBest = state
     if state then
-        installNuclearAntiKick()
-        installAnti267Hooks()
-        setBestAntiKick(true)
+        applyAKHooks()
         Config.AntiInput = true
         if setAntiInput then setAntiInput(true) end
         Library:Notify("Best Best Best Anti-Kick NUCLEAR ativado!", 5)
     else
         Config.AntiInput = false
         if setAntiInput then setAntiInput(false) end
-        Library:Notify("Best Best Best Anti-Kick desativado (hooks podem persistir).", 4)
+        Library:Notify("Best Best Best Anti-Kick desativado.", 4)
     end
 end
+local function setAntiKickPro(state)
+    AK.Pro = state
+    if state then applyAKHooks(); Library:Notify("Anti Kick Pro ativado (Kick + Disconnect).", 3)
+    else Library:Notify("Anti Kick Pro desativado.", 2) end
+end
+local function setAntiKickUltra(state)
+    AK.Ultra = state
+    if state then applyAKHooks(); Library:Notify("Anti Kick Ultra ativado (Pro + remotes).", 4)
+    else Library:Notify("Anti Kick Ultra desativado.", 3) end
+end
+local function setAntiKickMax(state)
+    AK.Max = state
+    if state then applyAKHooks(); Library:Notify("Anti Kick Max ativado (Ultra + Shutdown + ClearAll).", 4)
+    else Library:Notify("Anti Kick Max desativado.", 3) end
+end
+local function setAntiKickTitan(state)
+    AK.Titan = state
+    if state then applyAKHooks(); Library:Notify("Anti Kick Titan ativado (Max + NetworkClient + Player:Kick).", 5)
+    else Library:Notify("Anti Kick Titan desativado.", 4) end
+end
+local function setAntiKickOmega(state)
+    AK.Omega = state
+    if state then applyAKHooks(); Library:Notify("Anti Kick Omega ativado (Titan + HttpService + TUDO).", 6)
+    else Library:Notify("Anti Kick Omega desativado.", 4) end
+end
+
+-- Anti-267 (usado internamente como referência, mas agora tudo via AK flags)
+local function installAnti267Hooks() end -- mantido como no-op para compatibilidade
 
 -- ============================================================
--- ANTI INPUT v3 (corrigido: NÃO interfere com Speed/Fly/DoubleJump)
+-- ANTI INPUT v3 (NÃO interfere com Speed/Fly/DoubleJump)
 -- ============================================================
 AntiInput = { Enabled = false, OldNewIndex = nil, Hooked = false }
 
@@ -956,7 +884,6 @@ local function destroyCharacterMovers(char)
         end
     end
 end
-
 local function attachAntiInputChildListener(char)
     if State.AntiInputChildConn then pcall(function() State.AntiInputChildConn:Disconnect() end); State.AntiInputChildConn = nil end
     if not char then return end
@@ -974,7 +901,6 @@ local function attachAntiInputChildListener(char)
         end
     end)
 end
-
 installAntiInputHooks = function()
     if AntiInput.Hooked then return end
     pcall(function()
@@ -985,7 +911,6 @@ installAntiInputHooks = function()
             mt.__newindex = newcclosure(function(self, key, value)
                 if State.ScriptClosed then return AntiInput.OldNewIndex(self, key, value) end
                 if AntiInput.Enabled and not checkcaller() then
-                    -- >>> CORREÇÃO: libera CFrame/Position com Speed/Fly/DoubleJump
                     if (key == "CFrame" or key == "Position") and self:IsA("BasePart")
                         and self:IsDescendantOf(LocalPlayer.Character)
                     then
@@ -1023,7 +948,6 @@ installAntiInputHooks = function()
     end)
     AntiInput.Hooked = true
 end
-
 setAntiInput = function(state)
     AntiInput.Enabled = state
     if state then
@@ -1040,9 +964,6 @@ setAntiInput = function(state)
     end
 end
 
--- ============================================================
--- ANTI INPUT HEARTBEAT (corrigido: não reverte com Speed/Fly/DoubleJump)
--- ============================================================
 RunService.Heartbeat:Connect(function(dt)
     if State.ScriptClosed then return end
     if not AntiInput.Enabled then return end
@@ -1051,17 +972,12 @@ RunService.Heartbeat:Connect(function(dt)
     if not root or not root.Parent then return end
     local hum = char:FindFirstChildOfClass("Humanoid")
     if hum and hum.Health <= 0 then return end
-
-    -- >>> CORREÇÃO PRINCIPAL: ignora anti-input se Speed/Fly/DoubleJump ativos
     if Config.SpeedEnabled or Config.FlyEnabled or Config.DoubleJump then
         State.LastSafePosition = root.Position
         return
     end
-    -- <<<
-
     if tick() < State.SpawnGraceUntil then State.LastSafePosition = root.Position; return end
     if State.Teleporting or State.ManualReset then State.LastSafePosition = root.Position; return end
-
     if Config.DesyncEnabled then
         if State.LastSafePosition then
             local actualDist = (root.Position - State.LastSafePosition).Magnitude
@@ -1077,7 +993,6 @@ RunService.Heartbeat:Connect(function(dt)
         State.LastSafePosition = root.Position
         return
     end
-
     if State.LastSafePosition then
         local dist = (root.Position - State.LastSafePosition).Magnitude
         local frameRatio = math.clamp(dt / (1/60), 0.5, 3)
@@ -1157,14 +1072,13 @@ local function enforceFallProtection()
 end
 
 -- ============================================================
--- FLY v13 (reforçado para speed alto - ground spoof + state forçado)
+-- FLY v14 (anchored + manual CFrame + position lock)
 -- ============================================================
 local FlyKeys = {W=false, A=false, S=false, D=false, E=false, Shift=false, Space=false}
 
 local function ensureFlyGround(root)
     if not root or not root.Parent then return end
     if State.FlyGroundPart and State.FlyGroundPart.Parent then
-        -- Segue o player e fica 2 studs abaixo (parece chão real)
         State.FlyGroundPart.CFrame = CFrame.new(root.Position - Vector3.new(0, 2.5, 0))
         return
     end
@@ -1176,7 +1090,6 @@ end
 local function destroyFlyGround()
     if State.FlyGroundPart then pcall(function() State.FlyGroundPart:Destroy() end); State.FlyGroundPart = nil end
 end
-
 local function enforceFlyProtection()
     if State.ScriptClosed or not Config.FlyEnabled then return end
     local char = LocalPlayer.Character; if not char then return end
@@ -1204,21 +1117,21 @@ local function enforceFlyProtection()
             or s == Enum.HumanoidStateType.FallingDown or s == Enum.HumanoidStateType.Ragdoll or s == Enum.HumanoidStateType.PlatformStanding
         then hum:ChangeState(Enum.HumanoidStateType.Running) end
     end)
-    if root.Anchored and not Config.DesyncEnabled then pcall(function() root.Anchored = false end) end
+    -- Anchored SEMPRE durante fly
+    if not root.Anchored then pcall(function() root.Anchored = true end) end
 end
-
 local function stopFly()
     destroyFlyGround()
     State.FlyHumanoid = nil
+    State.FlyLogicalPos = nil
     if State.FlyConnection then pcall(function() State.FlyConnection:Disconnect() end); State.FlyConnection = nil end
-    if State.FlyBodyVelocity then pcall(function() State.FlyBodyVelocity:Destroy() end); State.FlyBodyVelocity = nil end
-    if State.FlyBodyGyro then pcall(function() State.FlyBodyGyro:Destroy() end); State.FlyBodyGyro = nil end
+    if State.FlyLockConnection then pcall(function() State.FlyLockConnection:Disconnect() end); State.FlyLockConnection = nil end
     pcall(function() Workspace.FallenPartsDestroyHeight = State.OriginalFallenDestroyHeight end)
     local char = LocalPlayer.Character
     if char then
         local hum = char:FindFirstChildOfClass("Humanoid")
         local root = char:FindFirstChild("HumanoidRootPart")
-        if root and not Config.DesyncEnabled then pcall(function() root.Anchored = false end) end
+        if root then pcall(function() root.Anchored = false end) end
         if hum then
             ensureCameraOnHumanoid(hum)
             if not Config.DesyncEnabled and not Config.AntiFallAll then
@@ -1233,7 +1146,6 @@ local function stopFly()
         end
     end
 end
-
 local function startFly()
     stopFly()
     local char = LocalPlayer.Character; if not char then return end
@@ -1242,14 +1154,14 @@ local function startFly()
     State.FlyHumanoid = hum
     ensureCameraOnHumanoid(hum)
     installFloorMaterialSpoof(); enforceFlyProtection()
-    local bv = Instance.new("BodyVelocity")
-    bv.Name = "FlyBodyVelocity"; bv.Parent = root
-    bv.MaxForce = Vector3.new(1e5,1e5,1e5); bv.Velocity = Vector3.zero
-    local bg = Instance.new("BodyGyro")
-    bg.Name = "FlyBodyGyro"; bg.Parent = root
-    bg.MaxTorque = Vector3.new(1e5,1e5,1e5); bg.P = 10000; bg.D = 500
-    bg.CFrame = root.CFrame
-    State.FlyBodyVelocity = bv; State.FlyBodyGyro = bg
+
+    -- Inicializa posição lógica
+    State.FlyLogicalPos = root.Position
+    root.Anchored = true
+    root.Velocity = Vector3.zero
+    root.AssemblyLinearVelocity = Vector3.zero
+    root.AssemblyAngularVelocity = Vector3.zero
+
     State.FlyConnection = RunService.RenderStepped:Connect(function(dt)
         if State.ScriptClosed or not Config.FlyEnabled then return end
         local char = LocalPlayer.Character; if not char then return end
@@ -1259,6 +1171,7 @@ local function startFly()
         State.FlyHumanoid = hum
         ensureCameraOnHumanoid(hum); enforceFlyProtection()
         local cam = Workspace.CurrentCamera; if not cam then return end
+
         local moveDir = Vector3.zero
         if FlyKeys.W then moveDir += cam.CFrame.LookVector end
         if FlyKeys.S then moveDir -= cam.CFrame.LookVector end
@@ -1267,41 +1180,51 @@ local function startFly()
         if FlyKeys.E then moveDir += Vector3.new(0,1,0) end
         if FlyKeys.Shift then moveDir -= Vector3.new(0,1,0) end
         if FlyKeys.Space and not FlyKeys.E then moveDir += Vector3.new(0,1,0) end
-        if Config.DesyncEnabled then
-            root.Anchored = true
-            local speed = Config.FlySpeed
-            local step = moveDir.Magnitude > 0 and (moveDir.Unit * speed * dt) or Vector3.zero
-            if step == Vector3.zero then
-                local t = tick()
-                step = Vector3.new(math.sin(t*7)*0.02, math.cos(t*9)*0.02, math.sin(t*11)*0.02)
-            end
-            local newPos = root.Position + step
-            root.CFrame = CFrame.new(newPos, newPos + cam.CFrame.LookVector)
-            root.Velocity = Vector3.zero; root.AssemblyLinearVelocity = Vector3.zero
-            State.LastSafePosition = newPos
+
+        local step = Vector3.zero
+        if moveDir.Magnitude > 0 then
+            step = moveDir.Unit * Config.FlySpeed * dt
         else
-            -- >>> FLY v13: velocidade suavizada + state forçado
-            if moveDir.Magnitude > 0 then
-                bv.Velocity = moveDir.Unit * Config.FlySpeed
-            else
-                local t = tick()
-                bv.Velocity = Vector3.new(math.sin(t*7)*0.5, math.cos(t*9)*0.5, math.sin(t*11)*0.5)
+            local t = tick()
+            step = Vector3.new(math.sin(t*7)*0.02, math.cos(t*9)*0.02, math.sin(t*11)*0.02)
+        end
+
+        -- Posição lógica independente da posição real (imune a reverts do server)
+        if not State.FlyLogicalPos then State.FlyLogicalPos = root.Position end
+        State.FlyLogicalPos = State.FlyLogicalPos + step
+
+        local look = cam.CFrame.LookVector
+        root.CFrame = CFrame.lookAt(State.FlyLogicalPos, State.FlyLogicalPos + look)
+        root.Velocity = Vector3.zero
+        root.AssemblyLinearVelocity = Vector3.zero
+        State.LastSafePosition = State.FlyLogicalPos
+
+        pcall(function()
+            if hum:GetState() ~= Enum.HumanoidStateType.Running then
+                hum:ChangeState(Enum.HumanoidStateType.Running)
             end
-            bg.CFrame = CFrame.new(root.Position, root.Position + cam.CFrame.LookVector)
-            -- Força estado Running SEMPRE (mesmo em speed alto)
+        end)
+    end)
+
+    -- Position lock em Heartbeat: reverte qualquer teleporte do server
+    State.FlyLockConnection = RunService.Heartbeat:Connect(function()
+        if State.ScriptClosed or not Config.FlyEnabled then return end
+        local char = LocalPlayer.Character
+        local root = char and char:FindFirstChild("HumanoidRootPart")
+        if not root or not State.FlyLogicalPos then return end
+        local currentPos = root.Position
+        local logicalPos = State.FlyLogicalPos
+        local dist = (currentPos - logicalPos).Magnitude
+        if dist > 0.5 then
             pcall(function()
-                if hum:GetState() ~= Enum.HumanoidStateType.Running then
-                    hum:ChangeState(Enum.HumanoidStateType.Running)
-                end
+                local look = Workspace.CurrentCamera and Workspace.CurrentCamera.CFrame.LookVector or root.CFrame.LookVector
+                root.CFrame = CFrame.lookAt(logicalPos, logicalPos + look)
+                root.Velocity = Vector3.zero
+                root.AssemblyLinearVelocity = Vector3.zero
             end)
-            -- Atualiza ground ANTES do próximo frame
-            ensureFlyGround(root)
         end
     end)
 end
-
--- Fly v13: bloqueia CFrame reverts do anti-cheat quando Fly está ativo
--- (aplicado no newindex hook do HardProtect, adicionado abaixo)
 
 UserInputService.InputBegan:Connect(function(input, gp)
     if gp or State.ScriptClosed then return end
@@ -1323,31 +1246,23 @@ UserInputService.InputEnded:Connect(function(input)
     if input.KeyCode == Enum.KeyCode.LeftShift then FlyKeys.Shift = false end
 end)
 
--- ============================================================
--- FLY SPOOF HOOK (bloqueia CFrame reverts do anti-cheat)
--- ============================================================
+-- Fly Spoof Hook: bloqueia CFrame/Position/Anchored externos durante Fly
 pcall(function()
     if State.FlySpoofHooked then return end
     local mt = getrawmetatable(game)
     if not mt then return end
     setreadonly(mt, false)
-    State.FlyOldNewIndex = mt.__newindex
+    local old = mt.__newindex
     mt.__newindex = newcclosure(function(self, key, value)
-        if State.ScriptClosed then return State.FlyOldNewIndex(self, key, value) end
-        -- Bloqueia revert de CFrame do anti-cheat durante Fly
+        if State.ScriptClosed then return old(self, key, value) end
         if not checkcaller() and Config.FlyEnabled
-            and (key == "CFrame" or key == "Position")
             and self:IsA("BasePart") and self:IsDescendantOf(LocalPlayer.Character)
             and not State.Teleporting and not State.ManualReset
         then
-            if typeof(value) == "CFrame" or typeof(value) == "Vector3" then
-                local newPos = (typeof(value) == "CFrame") and value.Position or value
-                local dist = (newPos - self.Position).Magnitude
-                -- Revert grande = anti-cheat puxando de volta → bloqueia
-                if dist > 20 then return end
-            end
+            if key == "CFrame" or key == "Position" then return end
+            if key == "Anchored" then return end
         end
-        return State.FlyOldNewIndex(self, key, value)
+        return old(self, key, value)
     end)
     setreadonly(mt, true)
     State.FlySpoofHooked = true
@@ -1552,7 +1467,7 @@ stopDesync = function()
 end
 
 -- ============================================================
--- TELEPORTE SEGURO COM TWEEN SUAVE
+-- TELEPORTE SUAVE
 -- ============================================================
 local Teleport = {Active = false, Connection = nil, Tween = nil}
 stopTeleport = function()
@@ -1560,7 +1475,6 @@ stopTeleport = function()
     if Teleport.Tween then pcall(function() Teleport.Tween:Cancel() end); Teleport.Tween = nil end
     if Teleport.Connection then pcall(function() Teleport.Connection:Disconnect() end); Teleport.Connection = nil end
 end
-
 safeTeleport = function(targetCFrame, speed, trackFn)
     if State.ScriptClosed or not targetCFrame then return false end
     speed = speed or Config.TeleportSpeed or 350
@@ -1615,7 +1529,7 @@ safeTeleport = function(targetCFrame, speed, trackFn)
 end
 
 -- ============================================================
--- X = TELEPORTE PRO MOUSE
+-- X = TP MOUSE
 -- ============================================================
 UserInputService.InputBegan:Connect(function(input, gp)
     if gp or State.ScriptClosed then return end
@@ -1644,7 +1558,8 @@ LocalPlayer.CharacterAdded:Connect(function(newChar)
     destroyDesyncGhost()
     State.DesyncServerCFrame = nil; State.DesyncHipOffset = nil
     State.LastSafePosition = nil; State.Teleporting = false; State.ManualReset = false
-    State.SpawnGraceUntil = tick() + 2.5; State.FlyHumanoid = nil; State.AntiInputRevertCount = 0
+    State.SpawnGraceUntil = tick() + 2.5; State.FlyHumanoid = nil; State.FlyLogicalPos = nil
+    State.AntiInputRevertCount = 0
     destroyFlyGround(); collectCharacterParts(newChar)
     newChar.DescendantAdded:Connect(addCharacterPart)
     task.wait(0.5)
@@ -1735,7 +1650,7 @@ local function updateAimbot()
 end
 
 -- ============================================================
--- ESP + NPC VISIBILITY FIX
+-- ESP
 -- ============================================================
 local function clearAllESP()
     for key, data in pairs(State.ESPCache) do
@@ -1896,7 +1811,6 @@ local function teleportToNearestFruit()
     end)
     if not ok then Library:Notify("TP Fruta ERRO: "..tostring(err):sub(1,100), 6) end
 end
-
 local function resetCharacter()
     State.ManualReset = true
     local char = LocalPlayer.Character
@@ -1908,28 +1822,6 @@ local function resetCharacter()
     task.delay(1.5, function() State.ManualReset = false end)
     Library:Notify("Personagem resetado! Vida normal restaurada.", 4)
 end
-
--- ============================================================
--- WALK FLING
--- ============================================================
-local function startWalkFling()
-    if State.ScriptClosed then return end
-    State.WalkFlinging = false; task.wait(); State.WalkFlinging = true; Config.Noclip = true
-    task.spawn(function()
-        while State.WalkFlinging and not State.ScriptClosed do
-            RunService.Heartbeat:Wait()
-            local char = LocalPlayer.Character; local root = getRoot(char)
-            if not (char and root) then continue end
-            local vel = root.Velocity
-            root.Velocity = vel * 10000 + Vector3.new(0,10000,0)
-            RunService.RenderStepped:Wait()
-            if char and root and root.Parent then root.Velocity = vel end
-            RunService.Stepped:Wait()
-            if char and root and root.Parent then root.Velocity = vel + Vector3.new(0,0.1,0) end
-        end
-    end)
-end
-local function stopWalkFling() State.WalkFlinging = false; Config.Noclip = false end
 
 -- ============================================================
 -- DIA/NOITE / FULLBRIGHT / XRAY
@@ -2069,7 +1961,6 @@ RunService.RenderStepped:Connect(function()
         updateAimbot(); updateESP()
         enforceFallProtection()
         if Config.FlyEnabled then enforceFlyProtection() end
-        updateHpIndicator()  -- <<< atualiza HP Indicator todo frame
     end)
 end)
 
@@ -2085,7 +1976,6 @@ RunService.Heartbeat:Connect(function()
         if hum and Config.JumpEnabled and not Config.DesyncEnabled then
             hum.UseJumpPower = true; hum.JumpPower = Config.JumpValue
         end
-        -- Enforce health = max quando proteção ativa (corrige UI)
         if hum and not State.ManualReset then
             if (HardProtect.Enabled or Config.AntiFallAll or Config.FlyEnabled or Config.DesyncEnabled)
                 and hum.Health < hum.MaxHealth then
@@ -2098,7 +1988,6 @@ RunService.Heartbeat:Connect(function()
         if Config.FlyEnabled then
             enforceFlyProtection()
             if hum then
-                -- >>> Fly v13: força estado Running a cada frame
                 pcall(function()
                     if hum:GetState() ~= Enum.HumanoidStateType.Running then
                         hum:ChangeState(Enum.HumanoidStateType.Running)
@@ -2118,7 +2007,7 @@ UserInputService.InputEnded:Connect(function(input)
 end)
 
 -- ============================================================
--- JANELA OBSIDIAN
+-- UI
 -- ============================================================
 local Window = Library:CreateWindow({
     Title = "Choco Hub", Footer = "Blox Fruits",
@@ -2165,16 +2054,16 @@ PlayerLeft:AddToggle("SpeedHack", {Text = "Speed Hack", Default = false, Callbac
 PlayerLeft:AddSlider("SpeedValue", {Text = "Velocidade", Default = 60, Min = 16, Max = 100, Rounding = 0, Callback = function(v) Config.SpeedValue = v end})
 PlayerLeft:AddToggle("JumpPower", {Text = "Jump Power", Default = false, Callback = function(v) Config.JumpEnabled = v end})
 PlayerLeft:AddSlider("JumpValue", {Text = "Altura do Pulo", Default = 120, Min = 50, Max = 500, Rounding = 0, Callback = function(v) Config.JumpValue = v end})
-PlayerLeft:AddToggle("DoubleJump", {Text = "Double Jump v2 (pulo duplo no ar)", Default = false, Tooltip = "Aperte Espaco no ar para dar um 2o pulo.", Callback = function(v) Config.DoubleJump = v end})
+PlayerLeft:AddToggle("DoubleJump", {Text = "Double Jump v2", Default = false, Callback = function(v) Config.DoubleJump = v end})
 PlayerLeft:AddSlider("DoubleJumpPower", {Text = "Forca do Double Jump", Default = 60, Min = 50, Max = 300, Rounding = 0, Callback = function(v) Config.DoubleJumpPower = v end})
-PlayerLeft:AddToggle("Fly", {Text = "Fly AGRESSIVO v13 [E sobe | SHIFT desce]", Default = false, Tooltip = "Ground spoof 300x300 + state Running forçado + bloqueio de revert CFrame", Callback = function(v)
+PlayerLeft:AddToggle("Fly", {Text = "Fly v14 [E sobe | SHIFT desce]", Default = false, Tooltip = "Anchored + CFrame manual + position lock (anti-trap)", Callback = function(v)
     Config.FlyEnabled = v
     if v then
         State.AimHeld = false; setHardProtection(true)
         installFloorMaterialSpoof(); enforceFlyProtection(); startFly()
         local char = LocalPlayer.Character; local hum = char and char:FindFirstChildOfClass("Humanoid")
         if hum then State.FlyHumanoid = hum; ensureCameraOnHumanoid(hum) end
-        Library:Notify("Fly v13 ativado!", 5)
+        Library:Notify("Fly v14 ativado!", 5)
     else
         stopFly()
         local char = LocalPlayer.Character
@@ -2237,7 +2126,7 @@ PlayerLeft:AddToggle("AntiFall", {Text = "Anti Fall", Default = false, Callback 
 end})
 PlayerRight:AddButton({Text = "TP para Fruta Mais Proxima", Func = function() teleportToNearestFruit() end})
 PlayerRight:AddButton({Text = "Parar TP", Func = function() stopTeleport(); Library:Notify("TP parado.", 2) end})
-PlayerRight:AddButton({Text = "Resetar Personagem (corrige vida)", Func = function() resetCharacter() end})
+PlayerRight:AddButton({Text = "Resetar Personagem", Func = function() resetCharacter() end})
 
 -- TAB CLIENT
 local ClientLeft  = Tabs.Client:AddLeftGroupbox("Ambiente")
@@ -2256,39 +2145,76 @@ ClientRight:AddToggle("JoinLeaveNotify", {Text = "Notificar Entrada/Saida", Defa
 local CmdLeft = Tabs.Commands:AddLeftGroupbox("Utilidades")
 CmdLeft:AddButton({Text = "TP para Fruta Mais Proxima", Func = function() teleportToNearestFruit() end})
 CmdLeft:AddButton({Text = "Parar TP", Func = function() stopTeleport(); Library:Notify("TP parado.", 2) end})
-CmdLeft:AddButton({Text = "Resetar Personagem (corrige vida)", Func = function() resetCharacter() end})
+CmdLeft:AddButton({Text = "Resetar Personagem", Func = function() resetCharacter() end})
 
--- TAB ANTI KICKS (3 níveis de anti-kick)
-local AKLeft  = Tabs.AntiKicks:AddLeftGroupbox("Anti-Kick (3 níveis)")
-local AKRight = Tabs.AntiKicks:AddRightGroupbox("Anti Input / Desync")
+-- TAB ANTI KICKS (9 toggles!)
+local AKLeft  = Tabs.AntiKicks:AddLeftGroupbox("Anti-Kick Clássicos")
+local AKRight = Tabs.AntiKicks:AddRightGroupbox("Anti-Kick Níveis")
 
-AKLeft:AddToggle("BestAntiKick", {
-    Text = "Best Anti-Kick (nível 1)",
+AKLeft:AddToggle("AntiKickClassic", {
+    Text = "Anti Kick (clássico)",
     Default = false,
-    Tooltip = "Bloqueia game.Shutdown e Players.ClearAllChildren. Proteção básica.",
+    Tooltip = "Só bloqueia Kick. Nada mais.",
+    Callback = function(v) setAntiKickClassic(v) end,
+})
+AKLeft:AddToggle("AntiKickPro", {
+    Text = "Anti Kick Pro",
+    Default = false,
+    Tooltip = "Bloqueia Kick + Disconnect.",
+    Callback = function(v) setAntiKickPro(v) end,
+})
+AKLeft:AddToggle("AntiKickUltra", {
+    Text = "Anti Kick Ultra",
+    Default = false,
+    Tooltip = "Pro + remotes de anticheat.",
+    Callback = function(v) setAntiKickUltra(v) end,
+})
+AKLeft:AddToggle("AntiKickMax", {
+    Text = "Anti Kick Max",
+    Default = false,
+    Tooltip = "Ultra + Shutdown + ClearAll.",
+    Callback = function(v) setAntiKickMax(v) end,
+})
+AKLeft:AddToggle("AntiKickTitan", {
+    Text = "Anti Kick Titan",
+    Default = false,
+    Tooltip = "Max + NetworkClient + Player:Kick.",
+    Callback = function(v) setAntiKickTitan(v) end,
+})
+AKLeft:AddToggle("AntiKickOmega", {
+    Text = "Anti Kick Omega",
+    Default = false,
+    Tooltip = "Titan + HttpService + Anti-267 + TUDO.",
+    Callback = function(v) setAntiKickOmega(v) end,
+})
+
+AKRight:AddToggle("BestAntiKick", {
+    Text = "Best Anti-Kick",
+    Default = false,
+    Tooltip = "Shutdown + ClearAll.",
     Callback = function(v) setBestAntiKick(v) end,
 })
-AKLeft:AddToggle("BestBestAntiKick", {
-    Text = "Best Best Anti-Kick (nível 2)",
+AKRight:AddToggle("BestBestAntiKick", {
+    Text = "Best Best Anti-Kick",
     Default = false,
-    Tooltip = "Nível 1 + Anti-267 (Kick, Disconnect, remotes suspeitos) + NetworkClient. Mais forte que o nível 1.",
+    Tooltip = "Best + Anti-267 + NetworkClient.",
     Callback = function(v) setBestBestAntiKick(v) end,
 })
-AKLeft:AddToggle("BestBestBestAntiKick", {
-    Text = "Best Best Best Anti-Kick (NUCLEAR - nível 3)",
+AKRight:AddToggle("BestBestBestAntiKick", {
+    Text = "Best Best Best Anti-Kick (NUCLEAR)",
     Default = false,
-    Tooltip = "Ativa TODAS as proteções: níveis 1+2 + Anti Input + PivotTo block + HttpService block + Player:Kick + tudo.",
+    Tooltip = "Tudo ligado + Anti Input automaticamente.",
     Callback = function(v) setBestBestBestAntiKick(v) end,
 })
-
 AKRight:AddToggle("AntiInput", {
-    Text = "Anti Input v3 (MoveTo + BodyMover + CFrame)",
+    Text = "Anti Input v3",
     Default = false,
-    Tooltip = "Bloqueia Humanoid:Move/MoveTo, destroi BodyMovers, bloqueia CFrame >3 studs. NÃO interfere com Speed/Fly/DoubleJump.",
+    Tooltip = "Bloqueia MoveTo + BodyMover + CFrame >3 studs. NÃO interfere com Speed/Fly/DoubleJump.",
     Callback = function(v) setAntiInput(v) end,
 })
 AKRight:AddToggle("Desync", {
-    Text = "Desync", Default = false,
+    Text = "Desync",
+    Default = false,
     Callback = function(v) if v then startDesync() else stopDesync() end end,
 })
 
@@ -2296,5 +2222,4 @@ AKRight:AddToggle("Desync", {
 -- FINALIZAÇÃO
 -- ============================================================
 task.spawn(function() while not State.ScriptClosed do task.wait(1) end end)
-
-Library:Notify("Choco Hub v3.3 | Blox Fruits carregado! (X = TP mouse suave)", 6)
+Library:Notify("Choco Hub v3.4 | 9 Anti-Kicks + Fly v14 | X = TP mouse", 6)
